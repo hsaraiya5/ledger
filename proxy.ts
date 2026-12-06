@@ -34,16 +34,28 @@ export async function proxy(request: NextRequest) {
 
   // With ALLOWED_EMAIL unset nobody gets in (rather than undefined === undefined letting everyone in).
   if (!isPublic && (!process.env.ALLOWED_EMAIL || email !== process.env.ALLOWED_EMAIL)) {
-    const redirect = NextResponse.redirect(new URL("/login", request.url));
-    response.cookies.getAll().forEach((c) => redirect.cookies.set(c));
-    for (const header of ["cache-control", "expires", "pragma"]) {
-      const value = response.headers.get(header);
-      if (value) redirect.headers.set(header, value);
-    }
-    return redirect;
+    return withCookies(NextResponse.redirect(new URL("/login", request.url)), response);
   }
 
+  // Signed in by email but not past the authenticator code yet: only the code page and sign-out.
+  const passedCode = data?.claims?.aal === "aal2";
+  const codePage = request.nextUrl.pathname.startsWith("/mfa");
+  if (!isPublic && !passedCode && !codePage && !request.nextUrl.pathname.startsWith("/auth/signout")) {
+    return withCookies(NextResponse.redirect(new URL("/mfa", request.url)), response);
+  }
+  if (passedCode && codePage) return withCookies(NextResponse.redirect(new URL("/", request.url)), response);
+
   return response;
+}
+
+/** A redirect that keeps the refreshed session cookies (and their no-cache headers). */
+function withCookies(redirect: NextResponse, response: NextResponse) {
+  response.cookies.getAll().forEach((c) => redirect.cookies.set(c));
+  for (const header of ["cache-control", "expires", "pragma"]) {
+    const value = response.headers.get(header);
+    if (value) redirect.headers.set(header, value);
+  }
+  return redirect;
 }
 
 export const config = {

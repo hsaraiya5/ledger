@@ -62,7 +62,7 @@ Ledger is a single-person finance tracker: net worth, retirement, investments an
      ```
      The project ref is the subdomain of `NEXT_PUBLIC_SUPABASE_URL`.
 3. **Security:**
-   - Every server action calls `requireOwner()` first.
+   - Every server action calls `requireOwner()` first. It, the proxy and `private.is_owner()` all require a session that passed the authenticator code (`aal2`, via `/mfa`).
    - Secrets (`SUPABASE_SECRET_KEY`, Plaid secrets, `PLAID_TOKEN_KEY`, `CRON_SECRET`) are never sent to the browser, never prefixed `NEXT_PUBLIC_`, and never logged.
    - `plaid_items` holds access tokens and stays server-only.
 4. **Settings:** a new environment variable goes in `.env.example` and in the `VARS` list in `scripts/setup.mjs`, so setup and `vercel-env` know about it.

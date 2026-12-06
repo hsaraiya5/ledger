@@ -14,7 +14,7 @@ What gets built:
 - A Next.js app on **Vercel**.
 - A Postgres database on **Supabase**, which holds their data and handles sign-in by emailed link.
 - **Plaid**, which connects their banks. The app syncs once a day.
-- Exactly one person can sign in: the owner.
+- Exactly one person can sign in: the owner. Signing in takes the emailed link plus a code from an authenticator app (1Password, Google Authenticator, Authy), set up on their first sign-in.
 
 ---
 
@@ -193,6 +193,7 @@ Once it works, the person can ask their agent for changes; `AGENTS.md` explains 
 | --- | --- |
 | The sign-in link opens `localhost` | Step 8 isn't done: the Site URL still points at localhost. |
 | "Not signed in" after clicking the link | `ALLOWED_EMAIL` (in Vercel too) must exactly match the email used. Re-run `set`, then `vercel-env`, then redeploy. |
+| Lost the phone with the authenticator | In Supabase: **Authentication → Users**, open the owner, delete their MFA factor. The next sign-in sets up a new one. |
 | The page is empty after signing in | `node scripts/setup.mjs owner` hasn't run, or ran with a different email. |
 | `INVALID_API_KEYS` from Plaid | The secret doesn't match `PLAID_ENV` (sandbox vs production). |
 | The build fails on Vercel | A setting is missing there: run `node scripts/setup.mjs vercel-env` and deploy again. |
