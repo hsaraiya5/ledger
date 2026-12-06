@@ -55,7 +55,9 @@ async function classifyWithClaude(txns: Txn[], tax: Taxonomy): Promise<Map<strin
       account: t.account_name, plaid_hint: t.plaid_category_detailed,
     }))),
   });
-  return new Map(output.results.map((r) => [r.id, {
+  // Only ids we sent: a merchant name can't steer the model into changing other transactions.
+  const sent = new Set(txns.map((t) => t.id));
+  return new Map(output.results.filter((r) => sent.has(r.id)).map((r) => [r.id, {
     kind: r.kind, ...(r.kind === "spend" ? fit(tax, r.category, r.subcategory) : { category: null, sub: null }),
     source: "ai" as const, confidence: r.confidence, review: r.confidence < REVIEW_BELOW,
   }]));

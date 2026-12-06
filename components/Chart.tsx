@@ -55,6 +55,9 @@ function monthTicks(x0: number, x1: number, mini?: boolean) {
   return t;
 }
 
+/** Tooltips are HTML; names that come from banks or from you go through this first. */
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 export function tipRow(name: string, value: string, color?: string, dashed?: boolean) {
   const sw = color
     ? `<i style="display:inline-block;width:10px;height:${dashed ? 0 : 8}px;border-top:${dashed ? "2px dashed " + color : "0"};background:${dashed ? "none" : color};border-radius:2px;margin-right:6px;vertical-align:middle"></i>`

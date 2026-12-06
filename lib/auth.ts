@@ -8,6 +8,6 @@ export async function requireOwner() {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
   const claims = data?.claims;
-  if (!claims || claims.email !== process.env.ALLOWED_EMAIL) throw new Error("Not signed in");
+  if (!claims || !process.env.ALLOWED_EMAIL || claims.email !== process.env.ALLOWED_EMAIL) throw new Error("Not signed in");
   return { userId: claims.sub };
 }

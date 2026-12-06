@@ -7,7 +7,8 @@ export const maxDuration = 300;
 // Vercel Cron calls this daily with "Authorization: Bearer $CRON_SECRET".
 export async function GET(request: NextRequest) {
   if (DEMO) return NextResponse.json({ results: [] });
-  if (request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
+  // An unset secret must not turn "Bearer undefined" into a password.
+  if (!process.env.CRON_SECRET || request.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const results = await syncAll();

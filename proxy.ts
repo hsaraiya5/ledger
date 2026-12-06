@@ -32,7 +32,8 @@ export async function proxy(request: NextRequest) {
   const email = data?.claims?.email;
   const isPublic = PUBLIC_PATHS.some((p) => request.nextUrl.pathname.startsWith(p));
 
-  if (!isPublic && email !== process.env.ALLOWED_EMAIL) {
+  // With ALLOWED_EMAIL unset nobody gets in (rather than undefined === undefined letting everyone in).
+  if (!isPublic && (!process.env.ALLOWED_EMAIL || email !== process.env.ALLOWED_EMAIL)) {
     const redirect = NextResponse.redirect(new URL("/login", request.url));
     response.cookies.getAll().forEach((c) => redirect.cookies.set(c));
     for (const header of ["cache-control", "expires", "pragma"]) {

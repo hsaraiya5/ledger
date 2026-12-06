@@ -1,6 +1,6 @@
 "use client";
 
-import { Chart, tipRow } from "@/components/Chart";
+import { Chart, esc, tipRow } from "@/components/Chart";
 import { cls, fmt, fmtK, sgn, ymLabel, type Account, type Snapshot } from "@/lib/ledger";
 
 // Shared by the Retirement and Investments pages.
@@ -53,7 +53,7 @@ export function StackedChart({ snaps, from, shown, color, label, name }: {
       tooltip={(x) => {
         const s = inWin.find((z) => z.ym === x)!;
         return `<div class="t">${ymLabel(x)}</div>` +
-          shown.slice().reverse().map((a) => tipRow(label(a), fmt(s.v[a.id] ?? 0), color[a.id])).join("") +
+          shown.slice().reverse().map((a) => tipRow(esc(label(a)), fmt(s.v[a.id] ?? 0), color[a.id])).join("") +
           (shown.length > 1 ? tipRow("<b>Total</b>", fmt(total(s))) : "");
       }}
     />
