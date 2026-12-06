@@ -14,7 +14,7 @@ What gets built:
 - A Next.js app on **Vercel**.
 - A Postgres database on **Supabase**, which holds their data and handles sign-in by emailed link.
 - **Plaid**, which connects their banks. The app syncs once a day.
-- Exactly one person can sign in: the owner. Signing in takes the emailed link plus a code from an authenticator app (1Password, Google Authenticator, Authy), set up on their first sign-in.
+- Only the emails they choose can sign in, and each person sees only their own data. Signing in takes the emailed link plus a code from an authenticator app (1Password, Google Authenticator, Authy), set up on their first sign-in.
 
 ---
 
@@ -44,10 +44,11 @@ They'll customize this app, so it should live in their own GitHub repository.
 node scripts/setup.mjs init
 ```
 
-Ask the person which email they'll sign in with, then save it:
+Ask the person which email they'll sign in with, then save it. To add someone later (a partner, say), put both,
+comma-separated; each person starts from an empty Ledger of their own.
 
 ```sh
-node scripts/setup.mjs set ALLOWED_EMAIL=them@example.com
+node scripts/setup.mjs set ALLOWED_EMAILS=them@example.com
 ```
 
 ## 4. Supabase: database and sign-in
@@ -76,12 +77,11 @@ Wait until the project is ready (a minute or two):
 npx -y supabase@3 projects list -o json    # wait for its status to be ACTIVE_HEALTHY
 ```
 
-Then save its keys, create the tables, and record the owner:
+Then save its keys and create the tables:
 
 ```sh
 node scripts/setup.mjs supabase-keys <ref>
 sh -c '. ./.env.local && npx -y supabase@3 db push --remote=<ref> --password "$SUPABASE_DB_PASSWORD" --yes'
-node scripts/setup.mjs owner
 node scripts/setup.mjs check               # Supabase lines should all be ✓
 ```
 
@@ -116,7 +116,7 @@ npm run dev
 Home, Spending, Retirement and Investments fill in.
 
 - **No email arrives:** Supabase's built-in email is rate-limited. Wait a few minutes and try again.
-- **"Not signed in":** the email doesn't exactly match `ALLOWED_EMAIL`.
+- **"Not signed in":** the email isn't in `ALLOWED_EMAILS`.
 
 ## 7. Vercel: put it online
 
@@ -192,9 +192,8 @@ Once it works, the person can ask their agent for changes; `AGENTS.md` explains 
 | What happens | Why, and the fix |
 | --- | --- |
 | The sign-in link opens `localhost` | Step 8 isn't done: the Site URL still points at localhost. |
-| "Not signed in" after clicking the link | `ALLOWED_EMAIL` (in Vercel too) must exactly match the email used. Re-run `set`, then `vercel-env`, then redeploy. |
-| Lost the phone with the authenticator | In Supabase: **Authentication → Users**, open the owner, delete their MFA factor. The next sign-in sets up a new one. |
-| The page is empty after signing in | `node scripts/setup.mjs owner` hasn't run, or ran with a different email. |
+| "Not signed in" after clicking the link | The email must be in `ALLOWED_EMAILS` (in Vercel too). Re-run `set`, then `vercel-env`, then redeploy. |
+| Lost the phone with the authenticator | In Supabase: **Authentication → Users**, open the person, delete their MFA factor. The next sign-in sets up a new one. |
 | `INVALID_API_KEYS` from Plaid | The secret doesn't match `PLAID_ENV` (sandbox vs production). |
 | The build fails on Vercel | A setting is missing there: run `node scripts/setup.mjs vercel-env` and deploy again. |
 | `supabase@3` commands fail to authenticate | Run `npx -y supabase@3 login` again. |

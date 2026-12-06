@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isAllowed } from "@/lib/auth";
 import { DEMO } from "@/lib/demo/mode";
 
 // The cron endpoint checks its own secret.
@@ -32,8 +33,8 @@ export async function proxy(request: NextRequest) {
   const email = data?.claims?.email;
   const isPublic = PUBLIC_PATHS.some((p) => request.nextUrl.pathname.startsWith(p));
 
-  // With ALLOWED_EMAIL unset nobody gets in (rather than undefined === undefined letting everyone in).
-  if (!isPublic && (!process.env.ALLOWED_EMAIL || email !== process.env.ALLOWED_EMAIL)) {
+  // Only the allowed emails get past here; with none set, nobody does.
+  if (!isPublic && !isAllowed(email)) {
     return withCookies(NextResponse.redirect(new URL("/login", request.url)), response);
   }
 

@@ -1,5 +1,5 @@
 import "server-only";
-import { requireOwner } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { normalizeCategory, type Cat, type Kind } from "@/lib/categories";
@@ -131,11 +131,11 @@ export type SyncStatus = {
 
 /** Owner only. Plaid logins hold access tokens, so only the admin client can read them; this selects no secrets. */
 export async function getSyncStatus(): Promise<SyncStatus> {
-  await requireOwner();
-  const supabase = createAdminClient();
+  const { userId, db } = await requireUser();
   const [items, accts] = await Promise.all([
-    supabase.from("plaid_items").select("id, institution_name, status, last_error, last_synced_at").order("institution_name"),
-    supabase.from("accounts").select("id, name, institution, parent_id, plaid_item_id, hidden, data_source"),
+    // Plaid logins are server-only (they hold access tokens): read with the service role, filtered to this person.
+    createAdminClient().from("plaid_items").select("id, institution_name, status, last_error, last_synced_at").eq("user_id", userId).order("institution_name"),
+    db.from("accounts").select("id, name, institution, parent_id, plaid_item_id, hidden, data_source"),
   ]);
   if (items.error) throw items.error;
   if (accts.error) throw accts.error;

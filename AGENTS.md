@@ -1,6 +1,6 @@
 # Ledger: notes for coding agents
 
-Ledger is a single-person finance tracker: net worth, retirement, investments and spending. It's fed by Plaid and stored in Supabase, and it runs on Vercel. One email, the owner, can sign in.
+Ledger is a personal finance tracker: net worth, retirement, investments and spending. It's fed by Plaid and stored in Supabase, and it runs on Vercel. The emails in `ALLOWED_EMAILS` can sign in, and each person sees only their own data.
 
 **If you've been asked to set this project up, follow [docs/SETUP.md](docs/SETUP.md) step by step.** The rest of this file is for changing the app.
 
@@ -17,7 +17,7 @@ Ledger is a single-person finance tracker: net worth, retirement, investments an
 ## How it fits together
 
 - **Pages** (`app/(app)/*/page.tsx`) are server components. They load data through `lib/data.ts` and hand it to one client component per page (`components/*View.tsx`), which does all the math and drawing.
-- **Edits** are server actions in `app/(app)/*/actions.ts`. Each one starts with `await requireOwner()`, writes through `createAdminClient()` (service role), then calls `revalidatePath`.
+- **Edits** are server actions in `app/(app)/*/actions.ts`. Each one starts with `const { db } = await requireUser()`, writes through that `db` (as the signed-in person), then calls `revalidatePath`.
 - **Bank data:**
   - `lib/sync.ts` pulls accounts, balances, transactions and holdings from Plaid.
   - Vercel runs it daily through `app/api/cron/sync` (the schedule is in `vercel.json`), and "Sync now" on Connections runs it on demand.
@@ -55,14 +55,17 @@ Ledger is a single-person finance tracker: net worth, retirement, investments an
    - Check with `npm run demo`.
 2. **Schema changes:**
    - Add a new file in `supabase/migrations/` named `<YYYYMMDDHHMMSS>_<what>.sql`. Never edit an applied one.
-   - New tables follow the pattern at the bottom of the first migration: row-level security on, a select policy using `private.is_owner()`, nothing granted to `anon`, writes only through the service role.
+   - Every table has `user_id` (default `auth.uid()`) and one policy, "own rows", for all commands: `user_id = auth.uid()` and a session that passed the code (`aal2`). Copy the pattern in `supabase/migrations/20261206000000_multi_user.sql`. Child tables reference their parent with `(user_id, …)` so a row can't hang off someone else's.
+   - Rerun the isolation tests after any schema change: `psql -v a=<a user's id> -f supabase/tests/isolation.sql` (against a local `npx -y supabase@3 start`).
    - Apply with:
      ```sh
      sh -c '. ./.env.local && npx -y supabase@3 db push --remote=<ref> --password "$SUPABASE_DB_PASSWORD" --yes'
      ```
      The project ref is the subdomain of `NEXT_PUBLIC_SUPABASE_URL`.
 3. **Security:**
-   - Every server action calls `requireOwner()` first. It, the proxy and `private.is_owner()` all require a session that passed the authenticator code (`aal2`, via `/mfa`).
+   - Every server action starts with `const { db } = await requireUser()` and uses that `db`: it acts as the signed-in person, so the database only shows and changes their rows. It, the proxy and the policies all require a session that passed the authenticator code (`aal2`, via `/mfa`).
+   - The service role (`createAdminClient()`) is only for the Plaid sync and `plaid_items`; filter every such query by the person's `user_id`.
+   - Settings that differ per person live in `ledger.config.ts` (`people`, keyed by email); read them with `settingsFor(email)` or `mySettings()`.
    - Secrets (`SUPABASE_SECRET_KEY`, Plaid secrets, `PLAID_TOKEN_KEY`, `CRON_SECRET`) are never sent to the browser, never prefixed `NEXT_PUBLIC_`, and never logged.
    - `plaid_items` holds access tokens and stays server-only.
 4. **Settings:** a new environment variable goes in `.env.example` and in the `VARS` list in `scripts/setup.mjs`, so setup and `vercel-env` know about it.

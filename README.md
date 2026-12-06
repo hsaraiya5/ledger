@@ -31,7 +31,7 @@ Want to see it running before making any accounts? Run `npm install && npm run d
 
 ## Privacy
 
-Your data lives in your own Supabase database and nowhere else. Only the email you choose can sign in, and only with a code from your authenticator app too. Plaid logins are encrypted before they're stored. Nothing is shared with the author of this template.
+Your data lives in your own Supabase database and nowhere else. Only the emails you choose can sign in, each with a code from their authenticator app, and each person sees only their own data. Plaid logins are encrypted before they're stored. Nothing is shared with the author of this template.
 
 ## Make it yours
 

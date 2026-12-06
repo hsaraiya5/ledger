@@ -135,7 +135,8 @@ class Query implements PromiseLike<Result> {
   upsert(rows: Row | Row[], opts: { onConflict?: string; ignoreDuplicates?: boolean } = {}) { this.op = "upsert"; this.payload = rows; this.opts = opts; return this; }
   delete() { this.op = "delete"; return this; }
 
-  eq(col: string, v: unknown) { this.filters.push((r) => known(get(r, col)) && get(r, col) === v); return this; }
+  // The made-up data belongs to one demo person, so owner filters match everything.
+  eq(col: string, v: unknown) { if (col === "user_id") return this; this.filters.push((r) => known(get(r, col)) && get(r, col) === v); return this; }
   neq(col: string, v: unknown) { this.filters.push((r) => known(get(r, col)) && get(r, col) !== v); return this; }
   gte(col: string, v: string | number) { this.filters.push((r) => known(get(r, col)) && (get(r, col) as string | number) >= v); return this; }
   gt(col: string, v: string | number) { this.filters.push((r) => known(get(r, col)) && (get(r, col) as string | number) > v); return this; }

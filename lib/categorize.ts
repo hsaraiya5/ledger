@@ -2,7 +2,7 @@ import "server-only";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { fromPatterns, fromPlaid, type Kind } from "@/lib/categories";
-import { config } from "@/lib/config";
+import { settingsFor, type Settings } from "@/lib/config";
 import { DEMO } from "@/lib/demo/mode";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -33,12 +33,12 @@ function fit(tax: Taxonomy, category: string | null, sub: string | null | undefi
   return { category, sub: sub && tax.get(category)!.includes(sub) ? sub : null };
 }
 
-async function classifyWithClaude(txns: Txn[], tax: Taxonomy): Promise<Map<string, Result>> {
+async function classifyWithClaude(txns: Txn[], tax: Taxonomy, s: Settings): Promise<Map<string, Result>> {
   const { output } = await generateText({
     model: MODEL,
     output: Output.object({ schema: aiSchema }),
     system: [
-      `You categorize personal bank and credit card transactions for ${config.ai.about}.`,
+      `You categorize personal bank and credit card transactions for ${s.ai.about}.`,
       "Amounts: positive = money out, negative = money in.",
       "kind: 'spend' for purchases and bills (refunds are spend with negative amounts); 'transfer' for card payments and moves between the person's own accounts;",
       "'income' for paychecks, interest, gifts received and money people send them that isn't tied to a purchase.",
@@ -46,7 +46,7 @@ async function classifyWithClaude(txns: Txn[], tax: Taxonomy): Promise<Map<strin
       "Venmo account rows look like: Person Name \"note\". Use the note to pick the category of a payment.",
       "category (spend only, else null) and subcategory (one of that category's, or null when unsure) must come from:",
       ...[...tax].map(([c, subs]) => `- ${c}${subs.length ? `: ${subs.join(", ")}` : ""}`),
-      ...config.ai.hints,
+      ...s.ai.hints,
       "Recurring software or media are Subscriptions. TST* and SQ* prefixes are restaurant/shop card readers.",
       "confidence: how sure you are, 0 to 1. Use below 0.75 when the name is ambiguous.",
     ].join("\n"),
@@ -63,22 +63,23 @@ async function classifyWithClaude(txns: Txn[], tax: Taxonomy): Promise<Map<strin
   }]));
 }
 
-/** Categorize every transaction that doesn't have a kind yet. Returns how many were categorized. */
-export async function categorizePending(db: Db = createAdminClient()): Promise<number> {
+/** Categorize one person's transactions that don't have a kind yet. Returns how many were categorized. */
+export async function categorizePending(db: Db, user: { id: string; email: string | null }): Promise<number> {
   if (DEMO) return 0;
   const [{ data: rows, error }, { data: rules, error: rErr }, { data: cats, error: cErr }, { data: subs, error: sErr }] = await Promise.all([
     db.from("transactions")
       .select("id, date, amount, name, merchant_name, plaid_category, plaid_category_detailed, accounts(name)")
-      .is("kind", null).order("date", { ascending: false }).limit(3000),
-    db.from("category_rules").select("match, kind, category, subcategory"),
-    db.from("categories").select("name").is("finished_on", null).order("sort"),
-    db.from("subcategories").select("category, name").order("sort"),
+      .eq("user_id", user.id).is("kind", null).order("date", { ascending: false }).limit(3000),
+    db.from("category_rules").select("match, kind, category, subcategory").eq("user_id", user.id),
+    db.from("categories").select("name").eq("user_id", user.id).is("finished_on", null).order("sort"),
+    db.from("subcategories").select("category, name").eq("user_id", user.id).order("sort"),
   ]);
   if (error) throw error;
   if (rErr) throw rErr;
   if (cErr) throw cErr;
   if (sErr) throw sErr;
   if (!rows.length) return 0;
+  const s = settingsFor(user.email);
   const tax: Taxonomy = new Map(cats.map((c) => [c.name, subs.filter((s) => s.category === c.name).map((s) => s.name)]));
 
   const txns: Txn[] = rows.map((r) => ({
@@ -93,7 +94,7 @@ export async function categorizePending(db: Db = createAdminClient()): Promise<n
     const text = `${t.merchant_name ?? ""} ${t.name}`.toLowerCase();
     const rule = rules.find((r) => text.includes(r.match));
     if (rule) { results.set(t.id, { kind: rule.kind, category: rule.category, sub: rule.subcategory, source: "rule", confidence: 1, review: false }); continue; }
-    const pattern = fromPatterns(t.name) ?? (t.merchant_name ? fromPatterns(t.merchant_name) : null);
+    const pattern = fromPatterns(t.name, s) ?? (t.merchant_name ? fromPatterns(t.merchant_name, s) : null);
     if (pattern) { results.set(t.id, { ...pattern, sub: pattern.sub ?? null, source: "auto", confidence: 1, review: false }); continue; }
     const plaid = fromPlaid(t.plaid_category, t.plaid_category_detailed);
     if (plaid) {
@@ -105,11 +106,11 @@ export async function categorizePending(db: Db = createAdminClient()): Promise<n
   }
 
   // With AI off, whatever rules and Plaid couldn't place waits in Needs a look.
-  const unguessed: string[] = config.ai.enabled ? [] : forClaude.map((t) => t.id);
-  for (let i = 0; config.ai.enabled && i < forClaude.length; i += 60) {
+  const unguessed: string[] = s.ai.enabled ? [] : forClaude.map((t) => t.id);
+  for (let i = 0; s.ai.enabled && i < forClaude.length; i += 60) {
     const batch = forClaude.slice(i, i + 60);
     try {
-      for (const [id, r] of await classifyWithClaude(batch, tax)) results.set(id, r);
+      for (const [id, r] of await classifyWithClaude(batch, tax, s)) results.set(id, r);
     } catch (e) {
       // Claude unavailable: send these to Needs a look uncategorized. The next sync tries Claude again.
       console.error("Claude categorization failed", e);
@@ -117,7 +118,7 @@ export async function categorizePending(db: Db = createAdminClient()): Promise<n
     }
   }
   for (let i = 0; i < unguessed.length; i += 50) {
-    await db.from("transactions").update({ needs_review: true }).in("id", unguessed.slice(i, i + 50));
+    await db.from("transactions").update({ needs_review: true }).eq("user_id", user.id).in("id", unguessed.slice(i, i + 50));
   }
 
   // Write in groups that share the same values to keep the number of requests small.
@@ -131,7 +132,7 @@ export async function categorizePending(db: Db = createAdminClient()): Promise<n
     for (let i = 0; i < ids.length; i += 50) {
       const { error: uErr } = await db.from("transactions")
         .update({ kind, category, subcategory, category_source: source, confidence, needs_review: review })
-        .in("id", ids.slice(i, i + 50)); // ids go in the URL; keep it short
+        .eq("user_id", user.id).in("id", ids.slice(i, i + 50)); // ids go in the URL; keep it short
       if (uErr) throw uErr;
     }
   }

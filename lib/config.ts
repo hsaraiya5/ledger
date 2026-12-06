@@ -1,7 +1,7 @@
-// The shape of ledger.config.ts: the few things that differ from one person's copy to the next.
-export type LedgerConfig = {
-  /** Shown to search engines and link previews. */
-  description: string;
+import { config } from "@/ledger.config";
+
+// The shape of ledger.config.ts: the few things that differ from one person to the next.
+export type Settings = {
   /** Bank descriptions that mark a paycheck, matched against the lowercased text. */
   paycheck: RegExp | null;
   /** Bank descriptions for moves between your own accounts that Plaid can't tell apart from spending. */
@@ -12,4 +12,16 @@ export type LedgerConfig = {
   sheet?: boolean;
 };
 
-export { config } from "@/ledger.config";
+/** These settings are for anyone not listed in `people`. */
+export type LedgerConfig = Settings & {
+  /** Shown to search engines and link previews. */
+  description: string;
+  /** Settings for particular people, by sign-in email (lowercase). */
+  people?: Record<string, Settings>;
+};
+
+export { config };
+
+export function settingsFor(email: string | null | undefined): Settings {
+  return (email && config.people?.[email.toLowerCase()]) || config;
+}

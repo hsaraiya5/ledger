@@ -1,5 +1,5 @@
 // Categories live in the database (categories + subcategories tables). Transfers and income are kinds, not categories.
-import { config } from "@/lib/config";
+import type { Settings } from "@/lib/config";
 export type Kind = "spend" | "transfer" | "income";
 export type Cat = {
   name: string;
@@ -62,11 +62,11 @@ export function fromPlaid(primary: string | null, detailed: string | null): Gues
 }
 
 /** Built-in patterns for things Plaid often mislabels: card payments, own-account moves, paychecks, Venmo. */
-export function fromPatterns(text: string): Guess | null {
+export function fromPatterns(text: string, s: Settings): Guess | null {
   const t = text.toLowerCase();
   if (/autopay|card online|payment thank you|online payment|credit card payment/.test(t)) return { kind: "transfer", category: null };
-  if (/transfer (to|from) (checking|savings)/.test(t) || config.ownTransfers?.test(t)) return { kind: "transfer", category: null };
-  if (config.paycheck?.test(t)) return { kind: "income", category: null };
+  if (/transfer (to|from) (checking|savings)/.test(t) || s.ownTransfers?.test(t)) return { kind: "transfer", category: null };
+  if (s.paycheck?.test(t)) return { kind: "income", category: null };
   if (/monthly interest paid|interest earned/.test(t)) return { kind: "income", category: null };
   // Venmo on a bank statement is money moving to or from the Venmo account, which syncs its own detailed rows.
   if (/^venmo\b|venmo (payment|cashout|cash out|transfer)/.test(t)) return { kind: "transfer", category: null };

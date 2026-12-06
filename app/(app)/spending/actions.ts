@@ -1,12 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireOwner } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { PALETTE, type Kind } from "@/lib/categories";
 import { categorizePending } from "@/lib/categorize";
-import { createAdminClient } from "@/lib/supabase/admin";
 
-type Db = ReturnType<typeof createAdminClient>;
+type Db = Awaited<ReturnType<typeof requireUser>>["db"];
 export type Prior = { id: string; kind: Kind | null; category: string | null; subcategory: string | null; category_source: string | null; needs_review: boolean };
 
 const done = () => revalidatePath("/spending");
@@ -23,8 +22,7 @@ async function assertCategory(db: Db, category: string, sub: string | null) {
  * other transaction from that merchant you haven't set by hand. Returns what changed, so it can be undone.
  */
 export async function setCategory(id: string, kind: Kind, category: string | null, sub: string | null, always: boolean): Promise<{ prior: Prior[]; rule: string | null }> {
-  await requireOwner();
-  const db = createAdminClient();
+  const { db } = await requireUser();
   if (kind === "spend") {
     if (!category) throw new Error("Pick a category.");
     await assertCategory(db, category, sub);
@@ -41,7 +39,7 @@ export async function setCategory(id: string, kind: Kind, category: string | nul
   let rule: string | null = null;
   if (always) {
     rule = (t.merchant_name ?? t.name).toLowerCase().trim();
-    check(await db.from("category_rules").upsert({ match: rule, kind, category: cat, subcategory: subcat }, { onConflict: "match" }));
+    check(await db.from("category_rules").upsert({ match: rule, kind, category: cat, subcategory: subcat }, { onConflict: "user_id,match" }));
     const field = t.merchant_name ? "merchant_name" : "name";
     const { data, error: oErr } = await db.from("transactions").select(cols).ilike(field, `%${rule}%`).neq("category_source", "user");
     if (oErr) throw oErr;
@@ -59,8 +57,7 @@ export async function setCategory(id: string, kind: Kind, category: string | nul
 
 /** Put transactions back the way they were before setCategory, and drop the rule it saved. */
 export async function undoCategory(prior: Prior[], rule: string | null) {
-  await requireOwner();
-  const db = createAdminClient();
+  const { db } = await requireUser();
   for (const p of prior) {
     const { id, ...rest } = p;
     check(await db.from("transactions").update(rest).eq("id", id));
@@ -70,22 +67,21 @@ export async function undoCategory(prior: Prior[], rule: string | null) {
 }
 
 export async function setNote(id: string, note: string) {
-  await requireOwner();
-  check(await createAdminClient().from("transactions").update({ note: note.trim() || null }).eq("id", id));
+  const { db } = await requireUser();
+  check(await db.from("transactions").update({ note: note.trim() || null }).eq("id", id));
   done();
 }
 
 /** Money in that's someone paying you back isn't counted as money in. */
 export async function setPayback(id: string, payback: boolean) {
-  await requireOwner();
-  check(await createAdminClient().from("transactions").update({ payback }).eq("id", id));
+  const { db } = await requireUser();
+  check(await db.from("transactions").update({ payback }).eq("id", id));
   done();
 }
 
 /** Replace a transaction's split. Pass null to un-split it into the first part's category. */
 export async function setSplits(id: string, parts: { category: string; sub: string | null; amount: number }[] | null) {
-  await requireOwner();
-  const db = createAdminClient();
+  const { db } = await requireUser();
   for (const p of parts ?? []) await assertCategory(db, p.category, p.sub);
   check(await db.from("transaction_splits").delete().eq("transaction_id", id));
   if (parts?.length) {
@@ -97,8 +93,7 @@ export async function setSplits(id: string, parts: { category: string; sub: stri
 
 /** Replace who owes you what on a purchase. Pass null to stop tracking it. */
 export async function setOwed(id: string, people: { person: string; amount: number; status: string }[] | null) {
-  await requireOwner();
-  const db = createAdminClient();
+  const { db } = await requireUser();
   check(await db.from("owed").delete().eq("transaction_id", id));
   if (people?.length) {
     check(await db.from("owed").insert(people.map((p, i) => ({ transaction_id: id, person: p.person.trim() || `Person ${i + 1}`, amount: p.amount, status: p.status, sort: i }))));
@@ -107,16 +102,15 @@ export async function setOwed(id: string, people: { person: string; amount: numb
 }
 
 export async function setOwedStatus(ids: number[], status: "waiting" | "paid" | "gone") {
-  await requireOwner();
-  check(await createAdminClient().from("owed").update({ status }).in("id", ids));
+  const { db } = await requireUser();
+  check(await db.from("owed").update({ status }).in("id", ids));
   done();
 }
 
 // ---- Categories ----
 
 export async function createCategory(name: string, isProject: boolean) {
-  await requireOwner();
-  const db = createAdminClient();
+  const { db } = await requireUser();
   const clean = name.trim();
   if (!clean) throw new Error("Give it a name.");
   const { data: existing } = check(await db.from("categories").select("color, sort"));
@@ -131,19 +125,17 @@ export async function createCategory(name: string, isProject: boolean) {
 }
 
 export async function addSubcategory(category: string, name: string) {
-  await requireOwner();
-  const db = createAdminClient();
+  const { db } = await requireUser();
   const clean = name.trim();
   if (!clean) throw new Error("Give it a name.");
   const { count } = await db.from("subcategories").select("name", { count: "exact", head: true }).eq("category", category);
-  check(await db.from("subcategories").upsert({ category, name: clean, sort: (count ?? 0) + 1 }, { onConflict: "category,name" }));
+  check(await db.from("subcategories").upsert({ category, name: clean, sort: (count ?? 0) + 1 }, { onConflict: "user_id,category,name" }));
   done();
 }
 
 /** Removing a sub-category keeps its transactions in the category. */
 export async function removeSubcategory(category: string, name: string) {
-  await requireOwner();
-  const db = createAdminClient();
+  const { db } = await requireUser();
   check(await db.from("transactions").update({ subcategory: null }).eq("category", category).eq("subcategory", name));
   check(await db.from("transaction_splits").update({ subcategory: null }).eq("category", category).eq("subcategory", name));
   check(await db.from("category_rules").update({ subcategory: null }).eq("category", category).eq("subcategory", name));
@@ -153,8 +145,7 @@ export async function removeSubcategory(category: string, name: string) {
 
 /** Rename a category; every transaction, split and rule in it follows. */
 export async function renameCategory(from: string, to: string) {
-  await requireOwner();
-  const db = createAdminClient();
+  const { db } = await requireUser();
   const clean = to.trim();
   if (!clean || clean === from) return;
   const { data: exists } = await db.from("categories").select("name").eq("name", clean).maybeSingle();
@@ -171,15 +162,14 @@ export async function renameCategory(from: string, to: string) {
  * sub-categories come along as sub-categories of the new home; otherwise they're dropped.
  */
 export async function deleteCategory(name: string, moveTo: string, keepSubs: boolean) {
-  await requireOwner();
-  const db = createAdminClient();
+  const { db } = await requireUser();
   if (name === moveTo) throw new Error("Pick a different category to move things into.");
   await assertCategory(db, moveTo, null);
   if (keepSubs) {
     const { data: subs } = check(await db.from("subcategories").select("name").eq("category", name));
     const { count } = await db.from("subcategories").select("name", { count: "exact", head: true }).eq("category", moveTo);
     const rows = (subs as { name: string }[]).map((s, i) => ({ category: moveTo, name: s.name, sort: (count ?? 0) + i + 1 }));
-    if (rows.length) check(await db.from("subcategories").upsert(rows, { onConflict: "category,name", ignoreDuplicates: true }));
+    if (rows.length) check(await db.from("subcategories").upsert(rows, { onConflict: "user_id,category,name", ignoreDuplicates: true }));
   }
   for (const table of ["transactions", "transaction_splits", "category_rules"] as const) {
     check(await db.from(table).update(keepSubs ? { category: moveTo } : { category: moveTo, subcategory: null }).eq("category", name));
@@ -190,17 +180,17 @@ export async function deleteCategory(name: string, moveTo: string, keepSubs: boo
 
 /** Switch between a regular category and a project, or finish/reopen a project. */
 export async function updateCategory(name: string, patch: { is_project?: boolean; finished?: boolean }) {
-  await requireOwner();
+  const { db } = await requireUser();
   const update: Record<string, unknown> = {};
   if (patch.is_project !== undefined) update.is_project = patch.is_project;
   if (patch.finished !== undefined) update.finished_on = patch.finished ? new Date().toISOString().slice(0, 10) : null;
-  check(await createAdminClient().from("categories").update(update).eq("name", name));
+  check(await db.from("categories").update(update).eq("name", name));
   done();
 }
 
 export async function recategorizeNow() {
-  await requireOwner();
-  const n = await categorizePending();
+  const { db, userId, email } = await requireUser();
+  const n = await categorizePending(db, { id: userId, email });
   done();
   return n;
 }

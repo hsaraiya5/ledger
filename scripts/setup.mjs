@@ -5,7 +5,6 @@
 //   node scripts/setup.mjs init                  create .env.local and generate the app's own secrets
 //   node scripts/setup.mjs set KEY=VALUE ...     save values to .env.local
 //   node scripts/setup.mjs supabase-keys <ref>   fetch the project's URL and API keys into .env.local
-//   node scripts/setup.mjs owner                 record ALLOWED_EMAIL as the database owner
 //   node scripts/setup.mjs check                 test every piece of the setup and say what's left
 //   node scripts/setup.mjs vercel-env            copy the app's settings to the linked Vercel project
 import { execFileSync, spawnSync } from "node:child_process";
@@ -17,7 +16,7 @@ const SUPABASE = ["-y", "supabase@3"];
 
 /** What the deployed app needs. Values marked local stay on this machine. */
 const VARS = [
-  { key: "ALLOWED_EMAIL", note: "the one email that can sign in" },
+  { key: "ALLOWED_EMAILS", note: "the emails that can sign in, comma-separated" },
   { key: "NEXT_PUBLIC_SUPABASE_URL", note: "from: node scripts/setup.mjs supabase-keys <ref>" },
   { key: "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", note: "from: node scripts/setup.mjs supabase-keys <ref>" },
   { key: "SUPABASE_SECRET_KEY", note: "from: node scripts/setup.mjs supabase-keys <ref>" },
@@ -80,7 +79,7 @@ function set(pairs) {
     if (i < 1) fail(`Expected KEY=VALUE, got "${p}".`);
     const k = p.slice(0, i), v = p.slice(i + 1).trim();
     if (!VARS.some((x) => x.key === k)) fail(`${k} isn't a setting Ledger uses. Known: ${VARS.map((x) => x.key).join(", ")}`);
-    updates[k] = k === "ALLOWED_EMAIL" ? v.toLowerCase() : v;
+    updates[k] = k === "ALLOWED_EMAILS" ? v.toLowerCase() : v;
   }
   writeEnv(updates);
   console.log(`Saved ${Object.keys(updates).join(", ")}.`);
@@ -112,13 +111,6 @@ async function rest(env, path, init = {}) {
   });
 }
 
-async function owner() {
-  const env = readEnv();
-  for (const k of ["ALLOWED_EMAIL", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SECRET_KEY"]) if (!env.get(k)) fail(`${k} isn't set yet.`);
-  const r = await rest(env, "rpc/set_owner", { method: "POST", body: JSON.stringify({ owner_email: env.get("ALLOWED_EMAIL") }) });
-  if (!r.ok) fail(`Couldn't set the owner (${r.status}): ${await r.text()}. Has the schema been pushed (npx -y supabase@3 db push)?`);
-  console.log(`The database now belongs to ${env.get("ALLOWED_EMAIL")}.`);
-}
 
 async function check() {
   const env = readEnv();
@@ -179,6 +171,6 @@ function vercelEnv() {
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-const commands = { init, set: () => set(args), "supabase-keys": () => supabaseKeys(args[0]), owner, check, "vercel-env": vercelEnv };
+const commands = { init, set: () => set(args), "supabase-keys": () => supabaseKeys(args[0]), check, "vercel-env": vercelEnv };
 if (!commands[cmd]) fail(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 10).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
 await commands[cmd]();

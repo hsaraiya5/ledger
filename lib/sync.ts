@@ -5,7 +5,7 @@ import { decrypt } from "@/lib/crypto";
 import { plaid, plaidError } from "@/lib/plaid";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-type Item = { id: string; products: string[]; access_token_enc: string; transactions_cursor: string | null; last_synced_at: string | null };
+type Item = { id: string; user_id: string; products: string[]; access_token_enc: string; transactions_cursor: string | null; last_synced_at: string | null };
 type Db = ReturnType<typeof createAdminClient>;
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -27,11 +27,11 @@ async function accountMap(db: Db, itemId: string) {
   return new Map(data.map((a) => [a.plaid_account_id as string, a.id as string]));
 }
 
-async function syncBalances(db: Db, token: string, ids: Map<string, string>, today: string) {
+async function syncBalances(db: Db, item: Item, token: string, ids: Map<string, string>, today: string) {
   const { data } = await plaid.accountsGet({ access_token: token });
   const rows = data.accounts
     .filter((a) => ids.has(a.account_id) && a.balances.current !== null)
-    .map((a) => ({ account_id: ids.get(a.account_id)!, as_of: today, balance: a.balances.current!, source: "plaid" }));
+    .map((a) => ({ user_id: item.user_id, account_id: ids.get(a.account_id)!, as_of: today, balance: a.balances.current!, source: "plaid" }));
   if (rows.length) {
     const { error } = await db.from("balance_snapshots").upsert(rows);
     if (error) throw error;
@@ -46,6 +46,7 @@ async function syncInvestments(db: Db, item: Item, token: string, ids: Map<strin
     .map((h) => {
       const s = securities.get(h.security_id);
       return {
+        user_id: item.user_id,
         account_id: ids.get(h.account_id)!,
         as_of: today,
         security_id: h.security_id,
@@ -68,6 +69,7 @@ async function syncInvestments(db: Db, item: Item, token: string, ids: Map<strin
   const { count } = await db.from("investment_transactions").select("id", { count: "exact", head: true }).in("account_id", [...ids.values()]);
   const start = new Date();
   start.setMonth(start.getMonth() - (count ? 1 : 24));
+  const all = [];
   for (let offset = 0; ; ) {
     let page;
     try {
@@ -87,6 +89,7 @@ async function syncInvestments(db: Db, item: Item, token: string, ids: Map<strin
       .filter((t) => ids.has(t.account_id))
       .map((t) => ({
         id: t.investment_transaction_id,
+        user_id: item.user_id,
         account_id: ids.get(t.account_id)!,
         date: t.date,
         type: t.type,
@@ -97,12 +100,17 @@ async function syncInvestments(db: Db, item: Item, token: string, ids: Map<strin
         price: t.price,
         amount: t.amount,
       }));
-    if (rows.length) {
-      const { error } = await db.from("investment_transactions").upsert(rows);
-      if (error) throw error;
-    }
+    all.push(...rows);
     offset += page.investment_transactions.length;
     if (!page.investment_transactions.length || offset >= page.total_investment_transactions) break;
+  }
+  // Plaid can re-issue a transaction under a new id, so replace the whole window rather than upserting into it.
+  const { error: delError } = await db.from("investment_transactions").delete()
+    .in("account_id", [...ids.values()]).gte("date", isoDay(start));
+  if (delError) throw delError;
+  if (all.length) {
+    const { error } = await db.from("investment_transactions").upsert(all);
+    if (error) throw error;
   }
 }
 
@@ -114,6 +122,7 @@ async function syncTransactions(db: Db, item: Item, token: string, ids: Map<stri
       .filter((t) => ids.has(t.account_id))
       .map((t) => ({
         id: t.transaction_id,
+        user_id: item.user_id,
         account_id: ids.get(t.account_id)!,
         date: t.date,
         amount: t.amount,
@@ -128,7 +137,7 @@ async function syncTransactions(db: Db, item: Item, token: string, ids: Map<stri
       if (error) throw error;
     }
     const removed = data.removed.map((r) => r.transaction_id).filter(Boolean) as string[];
-    if (removed.length) await db.from("transactions").delete().in("id", removed);
+    if (removed.length) await db.from("transactions").delete().eq("user_id", item.user_id).in("id", removed);
     cursor = data.next_cursor;
     if (!data.has_more) break;
   }
@@ -138,17 +147,19 @@ async function syncTransactions(db: Db, item: Item, token: string, ids: Map<stri
 
 export type SyncResult = { itemId: string; ok: boolean; message?: string };
 
-export async function syncItem(itemId: string): Promise<SyncResult> {
+/** Pull one bank login's latest data. With `userId`, only if that person owns it. */
+export async function syncItem(itemId: string, userId?: string): Promise<SyncResult> {
   const db = createAdminClient();
-  const { data: item, error } = await db.from("plaid_items")
-    .select("id, products, access_token_enc, transactions_cursor, last_synced_at").eq("id", itemId).single();
+  let q = db.from("plaid_items").select("id, user_id, products, access_token_enc, transactions_cursor, last_synced_at").eq("id", itemId);
+  if (userId) q = q.eq("user_id", userId);
+  const { data: item, error } = await q.single();
   if (error) throw error;
 
   const today = isoDay(new Date());
   const token = decrypt(item.access_token_enc);
   try {
     const ids = await accountMap(db, item.id);
-    await syncBalances(db, token, ids, today);
+    await syncBalances(db, item, token, ids, today);
     if (item.products.includes("investments")) await syncInvestments(db, item, token, ids, today);
     if (item.products.includes("transactions")) await syncTransactions(db, item, token, ids);
     await db.from("plaid_items").update({ status: "ok", last_error: null, last_synced_at: new Date().toISOString() }).eq("id", item.id);
@@ -161,12 +172,18 @@ export async function syncItem(itemId: string): Promise<SyncResult> {
   }
 }
 
-export async function syncAll(): Promise<SyncResult[]> {
+/** Sync every bank login (the daily cron), or only one person's ("Sync now"), then categorize what came in. */
+export async function syncAll(userId?: string): Promise<SyncResult[]> {
   const db = createAdminClient();
-  const { data, error } = await db.from("plaid_items").select("id");
+  let q = db.from("plaid_items").select("id, user_id");
+  if (userId) q = q.eq("user_id", userId);
+  const { data, error } = await q;
   if (error) throw error;
   const results: SyncResult[] = [];
   for (const { id } of data) results.push(await syncItem(id));
-  await categorizePending(db).catch((e) => console.error("Categorizing failed", e));
+  for (const id of new Set(data.map((i) => i.user_id as string))) {
+    const { data: u } = await db.auth.admin.getUserById(id);
+    await categorizePending(db, { id, email: u.user?.email ?? null }).catch((e) => console.error("Categorizing failed", e));
+  }
   return results;
 }

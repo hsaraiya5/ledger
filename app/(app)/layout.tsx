@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { NavLinks, PhoneTabs, SideNav } from "@/components/Nav";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { DemoTour, ReplayTourButton } from "@/components/DemoTour";
+import { mySettings } from "@/lib/auth";
 import { DEMO } from "@/lib/demo/mode";
 import { resetDemoAction } from "./demo-actions";
 
@@ -12,7 +13,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <aside className="side">
         <div className="brand">Ledger<span>.</span>{DEMO && <i className="demo-tag">Demo</i>}</div>
         <Suspense fallback={<NavLinks />}>
-          <SideNav />
+          <UserSideNav />
         </Suspense>
         <div className="side-foot">
           {DEMO ? (
@@ -36,9 +37,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </header>
       <main className="wrap">{children}</main>
       <Suspense>
-        <PhoneTabs />
+        <UserPhoneTabs />
       </Suspense>
       {DEMO && <Suspense><DemoTour /></Suspense>}
     </div>
   );
+}
+
+// The nav depends on who's signed in (the Sheet link), so it renders inside Suspense.
+async function UserSideNav() {
+  return <SideNav sheet={(await mySettings()).sheet} />;
+}
+
+async function UserPhoneTabs() {
+  return <PhoneTabs sheet={(await mySettings()).sheet} />;
 }

@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { isAllowed } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
 export type MfaState = { status: "enroll"; factorId: string; qr: string; secret: string } | { status: "verify"; factorId: string };
@@ -9,7 +10,7 @@ export type MfaState = { status: "enroll"; factorId: string; qr: string; secret:
 async function emailSignedIn() {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
-  if (!process.env.ALLOWED_EMAIL || data?.claims?.email !== process.env.ALLOWED_EMAIL) throw new Error("Not signed in");
+  if (!isAllowed(data?.claims?.email)) throw new Error("Not signed in");
   return supabase;
 }
 
@@ -34,5 +35,8 @@ export async function verifyMfa(factorId: string, code: string): Promise<{ error
   const supabase = await emailSignedIn();
   const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code: code.replace(/\s/g, "") });
   if (error) return { error: "That code didn't work. Enter the one your app shows now." };
+  // Someone new starts with the starting categories; does nothing for anyone who has some.
+  const { error: seedErr } = await supabase.rpc("ensure_starting_categories");
+  if (seedErr) console.error("Couldn't add starting categories", seedErr);
   redirect("/");
 }

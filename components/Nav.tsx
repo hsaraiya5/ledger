@@ -5,17 +5,18 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { resetDemoAction } from "@/app/(app)/demo-actions";
 import { ReplayTourButton } from "@/components/DemoTour";
-import { config } from "@/lib/config";
 import { DEMO } from "@/lib/demo/mode";
 
-const LINKS = [
+const ALL_LINKS = [
   { href: "/", label: "Home" },
   { href: "/retirement", label: "Retirement" },
   { href: "/investments", label: "Investments" },
   { href: "/spending", label: "Spending" },
   { href: "/sheet", label: "Sheet" },
   { href: "/connections", label: "Connections" },
-].filter((l) => l.href !== "/sheet" || (config.sheet && !DEMO)); // the sheet is a personal export, left out of the demo
+];
+// The Sheet is a personal export: only for people whose settings turn it on, and never in the demo.
+const linksFor = (sheet?: boolean) => ALL_LINKS.filter((l) => l.href !== "/sheet" || (sheet && !DEMO));
 
 const ICON: Record<string, string> = {
   "/": "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
@@ -28,7 +29,7 @@ const ICON: Record<string, string> = {
 };
 // Phone tab bar: the pages you check most, and the rest under More.
 const TABS = ["/", "/spending", "/retirement", "/investments"];
-const MORE = ["/sheet", "/connections"].filter((h) => LINKS.some((l) => l.href === h));
+const moreFor = (sheet?: boolean) => ["/sheet", "/connections"].filter((h) => linksFor(sheet).some((l) => l.href === h));
 
 // Account detail pages (/retirement/fid) highlight their bucket's link.
 function useActive() {
@@ -36,18 +37,18 @@ function useActive() {
   return "/" + (path.split("/")[1] ?? "");
 }
 
-export function SideNav() {
-  return <NavLinks active={useActive()} />;
+export function SideNav({ sheet }: { sheet?: boolean }) {
+  return <NavLinks active={useActive()} sheet={sheet} />;
 }
 
-export function PhoneTabs() {
-  return <TabBar active={useActive()} />;
+export function PhoneTabs({ sheet }: { sheet?: boolean }) {
+  return <TabBar active={useActive()} sheet={sheet} />;
 }
 
-export function NavLinks({ active }: { active?: string }) {
+export function NavLinks({ active, sheet }: { active?: string; sheet?: boolean }) {
   return (
     <nav aria-label="Sections" className="side-nav">
-      {LINKS.map((l) => (
+      {linksFor(sheet).map((l) => (
         <Link key={l.href} href={l.href} title={l.label} aria-current={active === l.href ? "page" : undefined}>
           <Icon d={ICON[l.href]} /><span>{l.label}</span>
         </Link>
@@ -64,9 +65,10 @@ function Icon({ d }: { d: string }) {
   );
 }
 
-function TabBar({ active }: { active: string }) {
+function TabBar({ active, sheet }: { active: string; sheet?: boolean }) {
   const [more, setMore] = useState(false);
-  const label = (href: string) => LINKS.find((l) => l.href === href)!.label;
+  const MORE = moreFor(sheet);
+  const label = (href: string) => ALL_LINKS.find((l) => l.href === href)!.label;
   // Close the More sheet whenever the page changes.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset on navigation
